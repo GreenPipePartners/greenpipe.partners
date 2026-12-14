@@ -6,7 +6,7 @@ import re
 from html import escape, unescape
 from io import StringIO
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 from uuid import uuid4
 from xml.etree.ElementTree import Element
@@ -35,7 +35,8 @@ CALLOUT_RE = re.compile(
     re.IGNORECASE,
 )
 CALLOUT_LINE_RE = re.compile(r"^\s{0,3}>\s?(?P<body>.*)$")
-YOUTUBE_LINK_RE = re.compile(r"^\s*\[(?P<label>[^\n\]]+)\]\((?P<url>https://[^\s)]+)\)\s*$", re.IGNORECASE)
+VIDEO_LINK_RE = re.compile(r"^\s*\[(?P<label>[^\n\]]+)\]\((?P<url>https://[^\s)]+)\)\s*$", re.IGNORECASE)
+DROPBOX_MP4_PATH_RE = re.compile(r"/scl/fi/[\w-]+/[^/]+\.mp4", re.IGNORECASE)
 YOUTUBE_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 YOUTUBE_HOSTS = {"m.youtube.com", "music.youtube.com", "www.youtube.com", "youtube.com"}
 EXCALIDRAW_EMBED_HOST = "link.excalidraw.com"
@@ -445,16 +446,12 @@ def _extract_report_blocks(markdown_text, attachment_anchors=None):
             normalized_lines.extend(("", token, ""))
             continue
 
-        youtube_match = YOUTUBE_LINK_RE.match(lines[index])
-        if youtube_match:
-            video_id = _youtube_video_id(youtube_match.group("url"))
-            if video_id:
+        video_match = VIDEO_LINK_RE.match(lines[index])
+        if video_match:
+            video_html = _video_html(video_match.group("label"), video_match.group("url"))
+            if video_html:
                 token = _report_block_token()
-                replacements[token] = _youtube_html(
-                    video_id,
-                    youtube_match.group("label"),
-                    youtube_match.group("url"),
-                )
+                replacements[token] = video_html
                 normalized_lines.extend(("", token, ""))
                 index += 1
                 continue
@@ -513,11 +510,7 @@ def _callout_html(callout_kind, title, body_lines, attachment_anchors=None):
     )
 
 
-def _youtube_video_id(url):
-    parsed = urlparse(url)
-    if parsed.scheme != "https":
-        return ""
-
+def _youtube_video_id(parsed):
     hostname = (parsed.hostname or "").lower()
     video_id = ""
     if hostname in {"youtu.be", "www.youtu.be"}:
@@ -532,17 +525,38 @@ def _youtube_video_id(url):
     return video_id if YOUTUBE_VIDEO_ID_RE.fullmatch(video_id) else ""
 
 
-def _youtube_html(video_id, label, source_url):
+def _video_html(label, source_url):
+    try:
+        parsed = urlparse(source_url)
+    except ValueError:
+        return ""
+    if parsed.scheme != "https" or parsed.username is not None or parsed.password is not None:
+        return ""
+
     safe_label = escape(label)
+    video_id = _youtube_video_id(parsed)
+    if video_id:
+        player = (
+            f'<iframe src="https://www.youtube-nocookie.com/embed/{video_id}" '
+            f'title="{safe_label}" loading="lazy" '
+            'referrerpolicy="strict-origin-when-cross-origin" '
+            'allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" '
+            "allowfullscreen></iframe>"
+        )
+    elif parsed.netloc.lower() in {"www.dropbox.com", "dropbox.com"} and DROPBOX_MP4_PATH_RE.fullmatch(parsed.path):
+        # Keep the share key but request the MP4 rather than the Dropbox preview page.
+        params = [(k, v) for k, v in parse_qsl(parsed.query) if k not in {"dl", "raw"}]
+        stream = parsed._replace(netloc="www.dropbox.com", query=urlencode([*params, ("raw", "1")]))
+        player = (
+            f'<video controls playsinline preload="metadata" aria-label="{safe_label}" '
+            f'src="{escape(stream.geturl())}"></video>'
+        )
+    else:
+        return ""
+
     return (
         '<figure class="report-video">'
-        '<div class="report-video-frame">'
-        f'<iframe src="https://www.youtube-nocookie.com/embed/{video_id}" '
-        f'title="{safe_label}" loading="lazy" '
-        'referrerpolicy="strict-origin-when-cross-origin" '
-        'allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" '
-        "allowfullscreen></iframe>"
-        "</div>"
+        f'<div class="report-video-frame">{player}</div>'
         f'<figcaption><a href="{escape(source_url)}">{safe_label}</a></figcaption>'
         "</figure>"
     )

@@ -94,6 +94,10 @@ The public URL shape is hidden/direct only:
 
 The Gist must contain `report.md` or `Report.md`. HTTPS iframe tags in the report are rendered as sandboxed, responsive embeds. Other files in the Gist are rendered as source snippets based on file extension, for example `.sql` as SQL and `.py` as Python.
 
+For inline video, put a YouTube link or a Dropbox MP4 file link on its own line, e.g.
+`[Watch the walkthrough](https://www.dropbox.com/scl/fi/FILE_ID/walkthrough.mp4?rlkey=KEY&dl=0)`.
+Use a link that recipients can access. The original link stays below the player and in print.
+
 ## Daily Schedules
 
 Schedules use the report publishing flow: one secret GitHub Gist containing

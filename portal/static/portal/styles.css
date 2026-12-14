@@ -1420,6 +1420,7 @@ h3 {
 }
 
 .report-video iframe,
+.report-video video,
 .report-embed iframe {
     display: block;
     width: 100%;

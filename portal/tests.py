@@ -107,6 +107,7 @@ class PortalSmokeTests(SimpleTestCase):
         response = self.client.get(reverse("portal:home"))
 
         self.assertIn("frame-src https:;", response["Content-Security-Policy"])
+        self.assertNotIn("dropbox", response["Content-Security-Policy"])
 
     def test_about_page_renders(self):
         response = self.client.get(reverse("portal:about"))
@@ -664,6 +665,19 @@ class ReportMarkdownTests(SimpleTestCase):
         self.assertIn('<a href="https://example.com/demo">Supporting material</a>', report_html)
         self.assertEqual(report_html.count('class="report-video"'), 1)
 
+    def test_only_standalone_dropbox_mp4_file_links_become_players(self):
+        link = "[Clip](https://www.dropbox.com/scl/fi/abc/Review.mp4?rlkey=key&dl=0)"
+        for markdown in (
+            f"See {link} for details.",
+            f"```md\n{link}\n```",
+            link.replace("dropbox.com", "dropbox.com.example.org"),
+            link.replace("www.dropbox.com", "user@www.dropbox.com"),
+            link.replace("/scl/fi/", "/scl/fo/"),
+            link.replace(".mp4", ".pdf"),
+        ):
+            with self.subTest(markdown=markdown):
+                self.assertNotIn("<video", _render_report_markdown(markdown))
+
     def test_renders_sanitized_https_iframe_embeds(self):
         report_html = _render_report_markdown(
             '<iframe src="https://link.excalidraw.com/readonly/9Pp5Z14Fc6HeKcPHksDR" '
@@ -696,6 +710,31 @@ class ReportMarkdownTests(SimpleTestCase):
 
 
 class ReportTests(TestCase):
+    @patch("portal.gists.urlopen")
+    def test_dropbox_video_plays_on_request_and_keeps_the_original_share_link(self, mock_urlopen):
+        path = "https://www.dropbox.com/scl/fi/abc/Review%20clip.MP4"
+        markdown = f'[Watch "A" & B]({path}?rlkey=abc&dl=0)'
+        mock_urlopen.return_value = FakeResponse(
+            json.dumps({"files": {"Report.md": {"content": markdown}}}).encode()
+        )
+        report = Report.objects.create(
+            customer="TEST",
+            report_type=Report.ReportType.ENGINEERING,
+            gist_url=f"https://gist.github.com/Bobby-Miller/{GIST_ID}",
+        )
+
+        response = self.client.get(report.get_absolute_url())
+
+        self.assertContains(response, "<video controls playsinline", count=1)
+        self.assertContains(response, 'aria-label="Watch &quot;A&quot; &amp; B"')
+        self.assertNotContains(response, "autoplay")
+        self.assertContains(response, f'src="{path}?rlkey=abc&amp;raw=1"')
+        self.assertContains(response, f'href="{path}?rlkey=abc&amp;dl=0"')
+        self.assertIn(
+            "media-src 'self' https://www.dropbox.com/scl/fi/ https://*.dl.dropboxusercontent.com;",
+            response["Content-Security-Policy"],
+        )
+
     def test_parse_gist_id_from_full_url(self):
         gist_id = parse_gist_id(f"https://gist.github.com/Bobby-Miller/{GIST_ID}")
 
